@@ -1,0 +1,169 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>CMD Notes</title>
+    <style>
+        :root {
+            --bg: #0c0c0c;
+            --bg-elev: #111;
+            --border: #222;
+            --text: #c6f6c6;
+            --muted: #8ab48a;
+            --accent: #22c55e;
+            --danger: #ef4444;
+        }
+        * { box-sizing: border-box; }
+        html, body { height: 100%; }
+        body {
+            margin: 0; background: var(--bg); color: var(--text);
+            font-family: Consolas, "Courier New", monospace;
+            height: 100dvh; overflow: hidden;
+        }
+        .app { display: grid; grid-template-rows: auto 1fr auto; height: 100%; gap: 8px; padding: 12px; }
+        /* Terminal-like top bar */
+        .termbar { display: grid; grid-template-columns: auto 1fr auto; align-items: center; gap: 8px; background: var(--bg-elev); border: 1px solid var(--border); border-radius: 6px; padding: 6px 8px; }
+        .win-dots { display: flex; gap: 6px; align-items: center; padding: 0 4px; }
+        .win-dots .dot { width: 10px; height: 10px; border-radius: 50%; }
+        .win-dots .dot.red { background: #ff5f56; }
+        .win-dots .dot.yellow { background: #ffbd2e; }
+        .win-dots .dot.green { background: #27c93f; }
+        #term-add { background: #0f0f0f; color: var(--text); border: 1px solid var(--border); border-radius: 4px; padding: 4px 10px; font-family: inherit; font-size: 12px; cursor: pointer; }
+        #term-add:hover { border-color: var(--muted); }
+        button { background: #0f0f0f; color: var(--text); border: 1px solid var(--border); border-radius: 4px; padding: 6px 10px; font-family: inherit; font-size: 12px; cursor: pointer; }
+        button:hover { border-color: var(--muted); }
+        .danger { color: var(--danger); border-color: #3a1414; }
+
+        .term-tabs { display: flex; gap: 6px; align-items: center; overflow-x: auto; overflow-y: hidden; padding: 2px 0; white-space: nowrap; }
+        .tab { display: inline-flex; align-items: center; gap: 8px; background: var(--bg); color: var(--muted); border: 1px solid var(--border); border-bottom: 2px solid transparent; border-radius: 6px; padding: 6px 10px; }
+        .tab.active { color: var(--text); border-bottom-color: var(--accent); }
+        .tab input { background: transparent; border: none; color: inherit; width: 140px; outline: none; font-family: inherit; font-size: 12px; }
+
+        .workspace { height: 100%; min-height: 0; display: grid; grid-template-columns: 1fr; gap: 8px; overflow: hidden; }
+        .panel { display: flex; flex-direction: column; background: var(--bg-elev); border: 1px solid var(--border); border-radius: 6px; min-height: 0; height: 100%; }
+        .panel header { display: flex; justify-content: space-between; align-items: center; padding: 8px 10px; border-bottom: 1px solid var(--border); color: var(--muted); font-size: 12px; }
+        .panel .body { flex: 1; min-height: 0; overflow: auto; }
+        textarea.note { width: 100%; height: 100%; resize: none; border: 0; outline: 0; background: transparent; color: var(--text); padding: 10px; font-family: inherit; font-size: 14px; line-height: 1.4; }
+
+        .footer { color: var(--muted); font-size: 12px; display: flex; justify-content: space-between; align-items: center; padding: 6px 8px; }
+        .kbd { border: 1px solid var(--border); background: #0f0f0f; padding: 2px 6px; border-radius: 4px; font-size: 11px; }
+    </style>
+</head>
+<body>
+    <div class="app">
+        <div class="termbar">
+            <div class="win-dots"><div class="dot red"></div><div class="dot yellow"></div><div class="dot green"></div></div>
+            <div class="term-tabs" id="tabs"></div>
+            <div><button id="term-add">+ Tab</button></div>
+        </div>
+
+        <div class="workspace">
+            <section class="panel">
+                <header>
+                    <span>Catatan</span>
+                    <span id="note-status">tersimpan</span>
+                </header>
+                <div class="body">
+                    <textarea id="note" class="note" placeholder="> tulis catatan di sini..."></textarea>
+                </div>
+            </section>
+        </div>
+
+        <div class="footer">
+            <span>Data disimpan lokal di browser (localStorage).</span>
+            <span>Tab: <span id="tab-count">0</span></span>
+        </div>
+    </div>
+
+    <script>
+    // Model & persistensi
+    const STORAGE_KEY = 'cmdnotes.v1';
+    const DEFAULT_TAB = () => ({ id: crypto.randomUUID(), title: 'Tab Baru', note: '', createdAt: Date.now() });
+    const state = { tabs: [], activeId: null, noteDirty: false };
+
+    function saveAll() {
+        localStorage.setItem(STORAGE_KEY, JSON.stringify({ tabs: state.tabs, activeId: state.activeId }));
+        state.noteDirty = false; renderStatuses();
+    }
+    function loadAll() {
+        const raw = localStorage.getItem(STORAGE_KEY);
+        if (!raw) { const t = DEFAULT_TAB(); state.tabs = [t]; state.activeId = t.id; return; }
+        try {
+            const data = JSON.parse(raw);
+            state.tabs = Array.isArray(data.tabs) && data.tabs.length ? data.tabs.map(t => ({ id: t.id, title: t.title || 'Tab Baru', note: t.note || '', createdAt: t.createdAt || Date.now() })) : [DEFAULT_TAB()];
+            state.activeId = data.activeId || state.tabs[0].id;
+        } catch { const t = DEFAULT_TAB(); state.tabs = [t]; state.activeId = t.id; }
+    }
+
+    // Utilitas & Tabs
+    const $ = (s) => document.querySelector(s);
+    function activeTab() { return state.tabs.find(t => t.id === state.activeId); }
+    function setActive(id) { state.activeId = id; renderTabs(); applyTabToUI(); }
+    function createTab(copyFrom) {
+        const t = copyFrom ? { ...DEFAULT_TAB(), title: copyFrom.title + ' (copy)', note: copyFrom.note } : DEFAULT_TAB();
+        state.tabs.push(t); setActive(t.id); persistDebounced();
+    }
+    function closeTab(id) {
+        if (state.tabs.length === 1) return;
+        const idx = state.tabs.findIndex(t => t.id === id);
+        if (idx === -1) return;
+        state.tabs.splice(idx, 1);
+        if (state.activeId === id) state.activeId = (state.tabs[idx] || state.tabs[idx - 1] || state.tabs[0]).id;
+        persistDebounced(); renderTabs(); applyTabToUI();
+    }
+    function renderTabs() {
+        const c = $('#tabs'); c.innerHTML = '';
+        state.tabs.forEach(tab => {
+            const el = document.createElement('div'); el.className = 'tab' + (tab.id === state.activeId ? ' active' : '');
+            const title = document.createElement('input'); title.value = tab.title; title.addEventListener('input', () => { tab.title = title.value; persistDebounced(); });
+            const x = document.createElement('button'); x.textContent = '×'; x.className = 'danger'; x.title = 'Tutup tab'; x.onclick = (e) => { e.stopPropagation(); closeTab(tab.id); };
+            el.onclick = () => setActive(tab.id);
+            el.appendChild(title); el.appendChild(x); c.appendChild(el);
+        });
+        $('#tab-count').textContent = String(state.tabs.length);
+    }
+
+    // Editor
+    function bindNoteEditor() {
+        const note = $('#note');
+        note.addEventListener('input', () => {
+            const t = activeTab(); if (!t) return;
+            t.note = note.value; state.noteDirty = true; renderStatuses(); persistDebounced();
+        });
+    }
+    function applyTabToUI() {
+        const t = activeTab(); if (!t) return;
+        $('#note').value = t.note || '';
+        renderTabs();
+    }
+    function renderStatuses() {
+        $('#note-status').textContent = state.noteDirty ? 'belum disimpan' : 'tersimpan';
+    }
+
+    // Toolbar & Shortcuts
+    function bindToolbar() {
+        const add = document.getElementById('term-add');
+        if (add) add.onclick = () => createTab();
+    }
+    function bindShortcuts() {
+        window.addEventListener('keydown', (e) => {
+            if (!e.ctrlKey) return; const k = e.key.toLowerCase();
+            if (k === 'n') { e.preventDefault(); createTab(); }
+            if (k === 's') { e.preventDefault(); saveAll(); }
+            if (k === 'w') { e.preventDefault(); closeTab(state.activeId); }
+        });
+    }
+
+    // Debounce simpan
+    let persistTimer = null;
+    function persistDebounced() { if (persistTimer) clearTimeout(persistTimer); persistTimer = setTimeout(() => saveAll(), 400); }
+
+    // Boot
+    bindToolbar(); bindNoteEditor(); bindShortcuts();
+    loadAll(); renderTabs(); applyTabToUI();
+    </script>
+</body>
+</html>
+
+
